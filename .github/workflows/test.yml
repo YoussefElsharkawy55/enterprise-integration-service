@@ -1,0 +1,35 @@
+name: Relay tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  rabbit:
+    runs-on: ubuntu-latest
+    services:
+      broker:
+        image: rabbitmq:4-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: relay
+          RABBITMQ_DEFAULT_PASS: ephemeral-ci-only
+        ports: ["5672:5672"]
+        options: --health-cmd "rabbitmq-diagnostics -q check_port_connectivity" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test --configuration Release --logger "console;verbosity=normal"
+        env:
+          TEST_RABBIT_URL: amqp://relay:ephemeral-ci-only@localhost:5672
+      - run: docker build -t relay .
+      - name: Exercise the container and check publication status
+        run: |
+          export RELAY_KEY=$(openssl rand -hex 24)
+          docker run -d --network host -e RELAY_KEY -e RABBIT_URL=amqp://relay:ephemeral-ci-only@localhost:5672 -e "ConnectionStrings__Store=Data Source=/data/relay.db" relay
+          url=http://localhost:8080/orders/shop/CI1
+          curl --retry 12 --retry-connrefused --retry-delay 2 -fsS -X PUT -H "X-Relay-Key: $RELAY_KEY" -H "Content-Type: application/json" -d '{"amountCents":1250,"currency":"EGP"}' "$url"
+          for i in {1..20}; do
+            if curl -fsS -H "X-Relay-Key: $RELAY_KEY" "$url" | jq -e '.publishedUtc != null'; then exit 0; fi
+            sleep 1
+          done
+          exit 1

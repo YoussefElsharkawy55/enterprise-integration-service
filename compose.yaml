@@ -1,0 +1,27 @@
+services:
+  broker:
+    image: rabbitmq:4-alpine
+    hostname: broker
+    environment:
+      RABBITMQ_DEFAULT_USER: relay
+      RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD:?required}
+    volumes: ["broker-data:/var/lib/rabbitmq"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  relay:
+    build: .
+    environment:
+      ConnectionStrings__Store: Data Source=/data/relay.db
+      RABBIT_URL: amqp://relay:${BROKER_PASSWORD:?required}@broker:5672
+      RELAY_KEY: ${RELAY_KEY:?required}
+    ports: ["127.0.0.1:8081:8080"]
+    volumes: ["orders:/data"]
+    depends_on:
+      broker:
+        condition: service_healthy
+volumes:
+  broker-data: {}
+  orders: {}
